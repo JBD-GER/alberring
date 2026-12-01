@@ -47,6 +47,7 @@ type Conversation = {
   team_id?: string | null;
   can_manage?: boolean;
   created_at: string;
+  archived_at?: string | null;
   updated_at?: string;
   unread_count?: number;
   muted_until?: string | null;
@@ -566,7 +567,7 @@ export function Chat() {
       const { data, error } = await supabase
         .from("conversations")
         .select(
-          "id,type,name,avatar_path,created_by,team_id,created_at,conversation_members(profile_id,profiles(display_name))",
+          "id,type,name,avatar_path,created_by,team_id,created_at,archived_at,conversation_members(profile_id,profiles(display_name))",
         )
         .eq("id", conversationId!)
         .single();
@@ -1008,6 +1009,19 @@ export function Chat() {
         error={conversationError}
         onRetry={() => void refetchConversation()}
       />
+    );
+  if (conversation?.archived_at)
+    return (
+      <section className="empty">
+        <h2>Diese Gruppe wurde entfernt</h2>
+        <p>
+          Der bisherige Verlauf bleibt gespeichert. Neue Nachrichten können hier
+          nicht mehr gesendet werden.
+        </p>
+        <Link className="primary" to="/app/messages">
+          Zur Chatübersicht
+        </Link>
+      </section>
     );
   return (
     <section
@@ -1655,6 +1669,7 @@ function ConversationDetails({
   const [memberSearch, setMemberSearch] = useState("");
   const [memberDraft, setMemberDraft] = useState<string[] | null>(null);
   const [membersSaved, setMembersSaved] = useState(false);
+  const [archiveConfirm, setArchiveConfirm] = useState(false);
   const {
     data: canManage = false,
     isLoading: permissionsLoading,
@@ -1786,7 +1801,28 @@ function ConversationDetails({
       setMembersSaved(true);
     },
   });
-  const busy = saveAvatar.isPending || saveMembers.isPending;
+  const archiveGroup = useMutation({
+    mutationFn: async () => {
+      const { error } = await supabase.rpc("archive_conversation", {
+        p_conversation_id: conversation.id,
+      });
+      if (error) throw error;
+    },
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["conversations"] }),
+        queryClient.invalidateQueries({ queryKey: ["notifications"] }),
+      ]);
+      queryClient.removeQueries({
+        queryKey: ["conversation", conversation.id],
+      });
+      queryClient.removeQueries({ queryKey: ["messages", conversation.id] });
+      onClose();
+      navigate("/app/messages", { replace: true });
+    },
+  });
+  const busy =
+    saveAvatar.isPending || saveMembers.isPending || archiveGroup.isPending;
   const memberOptions = new Map<string, { id: string; display_name: string }>();
   for (const member of conversation.conversation_members) {
     memberOptions.set(member.profile_id, {
@@ -2124,6 +2160,63 @@ function ConversationDetails({
           </div>
         )}
       </section>
+      {canManage && conversation.type !== "direct" && (
+        <section
+          className="conversation-details-section"
+          aria-label="Gruppe entfernen"
+        >
+          <h3>Gruppe entfernen</h3>
+          <p>
+            Die Gruppe verschwindet für alle Mitglieder aus der Chatliste. Der
+            bisherige Verlauf bleibt gespeichert.
+          </p>
+          {archiveConfirm ? (
+            <div>
+              <p role="status">
+                Soll „{conversation.name ?? "Diese Gruppe"}“ wirklich für alle
+                entfernt werden?
+              </p>
+              <div className="conversation-details-actions">
+                <button
+                  type="button"
+                  className="danger"
+                  disabled={busy}
+                  onClick={() => archiveGroup.mutate()}
+                >
+                  {archiveGroup.isPending
+                    ? "Wird entfernt …"
+                    : "Für alle entfernen"}
+                </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() => setArchiveConfirm(false)}
+                >
+                  Abbrechen
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="secondary"
+              disabled={busy}
+              onClick={() => setArchiveConfirm(true)}
+            >
+              <Trash2 size={16} /> Gruppe entfernen
+            </button>
+          )}
+          {archiveGroup.error && (
+            <p className="alert error" role="alert">
+              {actionErrorMessage(
+                archiveGroup.error,
+                "Die Gruppe konnte nicht entfernt werden.",
+              )}
+            </p>
+          )}
+        </section>
+      )}
     </dialog>
   );
 }

@@ -108,6 +108,7 @@ function mount() {
       <MemoryRouter initialEntries={["/app/messages/chat"]}>
         <Routes>
           <Route path="/app/messages/:conversationId" element={<Chat />} />
+          <Route path="/app/messages" element={<h1>Chatübersicht</h1>} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -325,5 +326,43 @@ describe("Chatdetails", () => {
     );
     expect(state.remove).toHaveBeenCalledWith([state.upload.mock.calls[0][0]]);
     expect(state.avatarPath).toBeNull();
+  });
+});
+
+describe("Gruppe entfernen", () => {
+  it("verlangt eine Bestätigung und kehrt nach dem Entfernen zur Übersicht zurück", async () => {
+    mount();
+    const dialog = within(await openDetails());
+    fireEvent.click(
+      await dialog.findByRole("button", { name: "Gruppe entfernen" }),
+    );
+    expect(
+      state.rpc.mock.calls.some(([name]) => name === "archive_conversation"),
+    ).toBe(false);
+    fireEvent.click(dialog.getByRole("button", { name: "Abbrechen" }));
+    expect(
+      dialog.queryByRole("button", { name: "Für alle entfernen" }),
+    ).toBeNull();
+    fireEvent.click(dialog.getByRole("button", { name: "Gruppe entfernen" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Für alle entfernen" }));
+    expect(
+      await screen.findByRole("heading", { name: "Chatübersicht" }),
+    ).toBeTruthy();
+    expect(state.rpc).toHaveBeenCalledWith("archive_conversation", {
+      p_conversation_id: "chat",
+    });
+  });
+  it("zeigt normalen Mitgliedern keine Gruppenentfernung", async () => {
+    state.canManage = false;
+    mount();
+    const dialog = within(await openDetails());
+    await waitFor(() =>
+      expect(state.rpc).toHaveBeenCalledWith("can_manage_conversation", {
+        p_conversation_id: "chat",
+      }),
+    );
+    expect(
+      dialog.queryByRole("button", { name: "Gruppe entfernen" }),
+    ).toBeNull();
   });
 });
